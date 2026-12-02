@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>淘寶 A3 騎馬釘拼版與待印清單</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+
+  <div id="auth-section" class="min-h-screen flex items-center justify-center p-4">
+    <div class="bg-white p-8 rounded-xl shadow-md w-full max-w-md border border-slate-200">
+      <h1 class="text-xl font-bold text-slate-900 mb-2">A3 騎馬釘待印管理系統</h1>
+      <p class="text-sm text-slate-500 mb-6">僅限專屬帳號跨裝置同步存取</p>
+      <form id="login-form" class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">Email</label>
+          <input type="email" id="login-email" required class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-slate-700 mb-1">密碼</label>
+          <input type="password" id="login-password" required class="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        </div>
+        <p id="login-error" class="text-sm text-red-600 hidden"></p>
+        <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-medium py-2.5 rounded-lg transition">登入系統</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="app-section" class="hidden max-w-6xl mx-auto p-4 sm:p-6 space-y-6">
+    <header class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h1 class="text-lg font-bold text-slate-900">淘寶 A3 騎馬釘拼版與待印清單</h1>
+        <p class="text-xs text-slate-500">規格：A3 70g 雙面（¥0.20 / 張，¥0.10 / 面）｜長邊翻頁（背面自動旋轉 180°）｜橫向頁自動左轉 90°</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <span id="user-email-display" class="text-xs text-slate-500 hidden sm:inline"></span>
+        <button id="logout-btn" class="text-xs bg-slate-200 hover:bg-slate-300 text-slate-700 px-3 py-1.5 rounded-lg">登出</button>
+      </div>
+    </header>
+
+    <section class="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+      <div class="flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div>
+          <h2 class="text-base font-semibold text-slate-800">上傳原始 A4 PDF 文件</h2>
+          <p class="text-xs text-slate-500 mt-1">支援多檔選取。若單檔超過 50MB（Supabase 免費版上限），將自動彈出壓縮模式選項。</p>
+        </div>
+        <label class="cursor-pointer bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-5 py-2.5 rounded-lg transition shrink-0">
+          選擇 PDF 檔案
+          <input type="file" id="pdf-upload-input" accept="application/pdf" multiple class="hidden" />
+        </label>
+      </div>
+      <div id="upload-progress-box" class="hidden mt-4 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+        <div class="flex justify-between text-xs font-medium text-blue-800 mb-1">
+          <span id="upload-status-text">準備處理中...</span>
+          <span id="upload-percent-text">0%</span>
+        </div>
+        <div class="w-full bg-blue-200 rounded-full h-2">
+          <div id="upload-progress-bar" class="bg-blue-600 h-2 rounded-full transition-all" style="width: 0%"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+      <div class="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <input type="checkbox" id="select-all-checkbox" class="w-4 h-4 rounded text-blue-600" />
+          <span class="text-sm font-semibold text-slate-700">待印文件清單（<span id="total-files-count">0</span> 份）</span>
+        </div>
+        <div class="flex items-center gap-4 text-sm">
+          <div>已選張數：<span id="selected-sheets" class="font-bold text-slate-900">0</span> 張 A3</div>
+          <div>累計金額：<span id="selected-price" class="font-bold text-lg text-rose-600">¥0.00</span> <span class="text-xs text-slate-500">/ 滿 ¥10.00 解鎖</span></div>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-slate-200 text-xs text-slate-500 bg-slate-50/50">
+              <th class="p-3 w-10">選取</th>
+              <th class="p-3">檔案名稱</th>
+              <th class="p-3 text-right">原稿頁數</th>
+              <th class="p-3 text-right">補白後</th>
+              <th class="p-3 text-center">印製份數</th>
+              <th class="p-3 text-right">總 A3 雙面</th>
+              <th class="p-3 text-right">小計 (RMB)</th>
+              <th class="p-3 text-center">操作</th>
+            </tr>
+          </thead>
+          <tbody id="file-list-body" class="divide-y divide-slate-200 text-sm">
+            <tr><td colspan="8" class="p-8 text-center text-slate-400">載入清單中...</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <button id="delete-selected-btn" disabled class="px-4 py-2 text-sm font-medium rounded-lg border border-red-300 text-red-600 bg-white hover:bg-red-50 disabled:opacity-40 disabled:cursor-not-allowed transition">
+          刪除已勾選檔案（印完清空）
+        </button>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <button id="export-individual-btn" disabled class="px-4 py-2 text-sm font-medium rounded-lg bg-slate-800 text-white hover:bg-slate-900 disabled:opacity-40 disabled:cursor-not-allowed transition">
+            逐份下載 A3 PDF（未滿 ¥10 鎖定）
+          </button>
+          <button id="export-zip-btn" disabled class="px-5 py-2 text-sm font-medium rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition">
+            打包下載 ZIP（未滿 ¥10 鎖定）
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div id="compress-modal" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl max-w-md w-full p-6 shadow-xl space-y-4">
+      <h3 class="text-lg font-bold text-slate-900">檔案超過 50MB 上傳限制</h3>
+      <p class="text-sm text-slate-600">
+        檔案 <span id="modal-filename" class="font-semibold text-slate-900"></span> 大小為 <span id="modal-filesize" class="font-semibold text-rose-600"></span> MB。請選擇瀏覽器本地重新取樣壓縮模式（150 DPI）：
+      </p>
+      <div class="space-y-2.5">
+        <button id="choose-bw-btn" class="w-full text-left p-3.5 border-2 border-slate-200 hover:border-blue-600 rounded-lg transition">
+          <div class="font-semibold text-sm text-slate-900">模式 A：黑白二值化 / 高對比灰階（推薦 Past Paper）</div>
+          <div class="text-xs text-slate-500 mt-0.5">去除紙張底色雜訊，文字最銳利，60 頁約壓至 8-15 MB</div>
+        </button>
+        <button id="choose-color-btn" class="w-full text-left p-3.5 border-2 border-slate-200 hover:border-blue-600 rounded-lg transition">
+          <div class="font-semibold text-sm text-slate-900">模式 B：保留原色（適合含彩色圖表或紅筆批改）</div>
+          <div class="text-xs text-slate-500 mt-0.5">保留完整色彩資訊，60 頁約壓至 20-35 MB</div>
+        </button>
+      </div>
+      <div class="pt-2 flex justify-end">
+        <button id="cancel-compress-btn" class="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg">取消此檔案</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="processing-overlay" class="fixed inset-0 bg-black/50 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl p-6 max-w-sm w-full text-center space-y-3 shadow-xl">
+      <div class="animate-spin rounded-full h-10 w-10 border-4 border-blue-600 border-t-transparent mx-auto"></div>
+      <div id="processing-text" class="text-sm font-medium text-slate-800">正在生成 A3 騎馬釘 PDF...</div>
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://sanclmwbhynmemmazzry.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_BpXQ3hqBl5pRjBH7Dmif7g_lmzrw71i';
+
+    const supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const PRICE_PER_A3_SHEET = 0.20;
+    const UNLOCK_THRESHOLD_RMB = 10.00;
+    const MAX_FILE_BYTES = 49.5 * 1024 * 1024;
+
+    let currentUser = null;
+    let queueItems = [];
+    let selectedIds = new Set();
+
+    function getCopies(item) {
+      const n = Number(item.copies);
+      return Number.isInteger(n) && n >= 1 ? n : 1;
+    }
+
+    function getItemTotalSheets(item) {
+      return item.a3_sheets * getCopies(item);
+    }
+
+    function getItemTotalPrice(item) {
+      return Math.round(getItemTotalSheets(item) * PRICE_PER_A3_SHEET * 100) / 100;
+    }
+
+    async function initAuth() {
+      const { data: { session } } = await supabaseClient.auth.getSession();
+      if (session) {
+        currentUser = session.user;
+        showApp();
+      } else {
+        document.getElementById('auth-section').classList.remove('hidden');
+        document.getElementById('app-section').classList.add('hidden');
+      }
+    }
+
+    document.getElementById('login-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const email = document.getElementById('login-email').value.trim();
+      const password = document.getElementById('login-password').value;
+      const errEl = document.getElementById('login-error');
+      errEl.classList.add('hidden');
+
+      const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
+      if (error) {
+        errEl.textContent = '登入失敗：' + error.message;
+        errEl.classList.remove('hidden');
+      } else {
+        currentUser = data.user;
+        showApp();
+      }
+    });
+
+    document.getElementById('logout-btn').addEventListener('click', async () => {
+      await supabaseClient.auth.signOut();
+      location.reload();
+    });
+
+    function showApp() {
+      document.getElementById('auth-section').classList.add('hidden');
+      document.getElementById('app-section').classList.remove('hidden');
+      document.getElementById('user-email-display').textContent = currentUser.email;
+      fetchQueue();
+    }
+
+    async function fetchQueue() {
+      const { data, error } = await supabaseClient
+        .from('print_queue')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        alert('讀取清單失敗：' + error.message);
+        return;
+      }
+      queueItems = (data || []).map(item => ({ ...item, copies: getCopies(item) }));
+      const validIds = new Set(queueItems.map(item => item.id));
+      selectedIds.forEach(id => { if (!validIds.has(id)) selectedIds.delete(id); });
+      renderTable();
+    }
+
+    async function updateItemCopies(id, nextCopies) {
+      const copies = Math.max(1, Math.min(999, Math.floor(Number(nextCopies) || 1)));
+      const target = queueItems.find(x => x.id === id);
+      if (!target) return;
+
+      target.copies = copies;
+      renderTable();
+
+      const { error } = await supabaseClient
+        .from('print_queue')
+        .update({ copies })
+        .eq('id', id);
+
+      if (error) {
+        alert('更新份數失敗：' + error.message);
+        await fetchQueue();
+      }
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById('file-list-body');
+      document.getElementById('total-files-count').textContent = queueItems.length;
+
+      if (queueItems.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" class="p-8 text-center text-slate-400">目前沒有待印文件，請從上方選擇 PDF 上傳。</td></tr>';
+        updateSummary();
+        return;
+      }
+
+      tbody.innerHTML = queueItems.map(item => {
+        const copies = getCopies(item);
+        const paddedPages = item.a3_sheets * 4;
+        const totalSheets = getItemTotalSheets(item);
+        const totalPrice = getItemTotalPrice(item);
+        const checked = selectedIds.has(item.id) ? 'checked' : '';
+        return (
+          '<tr class="hover:bg-slate-50 transition">' +
+            '<td class="p-3"><input type="checkbox" class="row-checkbox w-4 h-4 rounded text-blue-600" data-id="' + item.id + '" ' + checked + ' /></td>' +
+            '<td class="p-3 font-medium text-slate-800 break-all">' +
+              escapeHtml(item.file_name) +
+              '<span class="block text-xs text-slate-400">' + item.file_size_mb + ' MB（單份 ' + item.a3_sheets + ' 張 A3）</span>' +
+            '</td>' +
+            '<td class="p-3 text-right text-slate-600">' + item.original_pages + ' 頁</td>' +
+            '<td class="p-3 text-right text-slate-600">' + paddedPages + ' 頁</td>' +
+            '<td class="p-3 text-center">' +
+              '<div class="inline-flex items-center border border-slate-300 rounded-lg overflow-hidden bg-white">' +
+                '<button type="button" class="copy-dec-btn px-2 py-1 text-slate-700 hover:bg-slate-100" data-id="' + item.id + '">-</button>' +
+                '<input type="number" min="1" max="999" value="' + copies + '" class="copy-input w-12 text-center text-sm py-1 focus:outline-none" data-id="' + item.id + '" />' +
+                '<button type="button" class="copy-inc-btn px-2 py-1 text-slate-700 hover:bg-slate-100" data-id="' + item.id + '">+</button>' +
+              '</div>' +
+            '</td>' +
+            '<td class="p-3 text-right font-semibold text-slate-800">' + totalSheets + ' 張</td>' +
+            '<td class="p-3 text-right font-semibold text-rose-600">¥' + totalPrice.toFixed(2) + '</td>' +
+            '<td class="p-3 text-center">' +
+              '<button type="button" class="preview-btn text-xs bg-blue-50 hover:bg-blue-100 text-blue-700 font-medium px-3 py-1.5 rounded-lg border border-blue-200 transition" data-id="' + item.id + '">預覽 A3</button>' +
+            '</td>' +
+          '</tr>'
+        );
+      }).join('');
+
+      document.querySelectorAll('.row-checkbox').forEach(cb => {
+        cb.addEventListener('change', (e) => {
+          const id = e.target.dataset.id;
+          if (e.target.checked) selectedIds.add(id);
+          else selectedIds.delete(id);
+          updateSummary();
+        });
+      });
+
+      document.querySelectorAll('.copy-dec-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.id;
+          const item = queueItems.find(x => x.id === id);
+          if (item) updateItemCopies(id, getCopies(item) - 1);
+        });
+      });
+
+      document.querySelectorAll('.copy-inc-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const id = btn.dataset.id;
+          const item = queueItems.find(x => x.id === id);
+          if (item) updateItemCopies(id, getCopies(item) + 1);
+        });
+      });
+
+      document.querySelectorAll('.copy-input').forEach(input => {
+        input.addEventListener('change', (e) => {
+          updateItemCopies(e.target.dataset.id, e.target.value);
+        });
+      });
+
+      document.querySelectorAll('.preview-btn').forEach(btn => {
+        btn.addEventListener('click', () => handlePreview(btn.dataset.id));
+      });
+
+      updateSummary();
+    }
+
+    document.getElementById('select-all-checkbox').addEventListener('change', (e) => {
+      if (e.target.checked) queueItems.forEach(item => selectedIds.add(item.id));
+      else selectedIds.clear();
+      renderTable();
+    });
+
+    function updateSummary() {
+      let totalSheets = 0;
+      let totalPrice = 0;
+      queueItems.forEach(item => {
+        if (selectedIds.has(item.id)) {
+          totalSheets += getItemTotalSheets(item);
+          totalPrice += getItemTotalPrice(item);
+        }
+      });
+
+      totalPrice = Math.round(totalPrice * 100) / 100;
+
+      document.getElementById('selected-sheets').textContent = totalSheets;
+      document.getElementById('selected-price').textContent = '¥' + totalPrice.toFixed(2);
+      document.getElementById('select-all-checkbox').checked = queueItems.length > 0 && selectedIds.size === queueItems.length;
+
+      const deleteBtn = document.getElementById('delete-selected-btn');
+      deleteBtn.disabled = selectedIds.size === 0;
+
+      const unlocked = totalPrice >= UNLOCK_THRESHOLD_RMB && selectedIds.size > 0;
+      const indivBtn = document.getElementById('export-individual-btn');
+      const zipBtn = document.getElementById('export-zip-btn');
+
+      indivBtn.disabled = !unlocked;
+      zipBtn.disabled = !unlocked;
+      indivBtn.textContent = unlocked ? '逐份下載 A3 PDF (' + selectedIds.size + ' 筆)' : '逐份下載 A3 PDF（未滿 ¥10 鎖定）';
+      zipBtn.textContent = unlocked ? '打包下載 ZIP (' + selectedIds.size + ' 筆)' : '打包下載 ZIP（未滿 ¥10 鎖定）';
+    }
+
+    document.getElementById('pdf-upload-input').addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files);
+      e.target.value = '';
+      if (files.length === 0) return;
+
+      for (const file of files) {
+        let uploadBlob = file;
+        let finalSizeBytes = file.size;
+
+        if (file.size > MAX_FILE_BYTES) {
+          const mode = await askCompressionMode(file.name, (file.size / 1024 / 1024).toFixed(1));
+          if (!mode) continue;
+          uploadBlob = await compressPdfInBrowser(file, mode);
+          finalSizeBytes = uploadBlob.size;
+
+          if (finalSizeBytes > MAX_FILE_BYTES) {
+            alert('檔案「' + file.name + '」壓縮後仍達 ' + (finalSizeBytes / 1024 / 1024).toFixed(1) + ' MB（超過 50MB 上限），請先拆分檔案後再上傳。');
+            continue;
+          }
+        }
+
+        await uploadSinglePdfToSupabase(file.name, uploadBlob, finalSizeBytes);
+      }
+
+      hideProgress();
+      await fetchQueue();
+    });
+
+    function askCompressionMode(filename, sizeMb) {
+      return new Promise((resolve) => {
+        const modal = document.getElementById('compress-modal');
+        document.getElementById('modal-filename').textContent = filename;
+        document.getElementById('modal-filesize').textContent = sizeMb;
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+
+        const cleanup = (result) => {
+          modal.classList.add('hidden');
+          modal.classList.remove('flex');
+          document.getElementById('choose-bw-btn').onclick = null;
+          document.getElementById('choose-color-btn').onclick = null;
+          document.getElementById('cancel-compress-btn').onclick = null;
+          resolve(result);
+        };
+
+        document.getElementById('choose-bw-btn').onclick = () => cleanup('bw');
+        document.getElementById('choose-color-btn').onclick = () => cleanup('color');
+        document.getElementById('cancel-compress-btn').onclick = () => cleanup(null);
+      });
+    }
+
+    async function compressPdfInBrowser(file, mode) {
+      showProgress('正在壓縮「' + file.name + '」...', 0);
+      const arrayBuffer = await file.arrayBuffer();
+      const srcPdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+      const newPdfDoc = await PDFLib.PDFDocument.create();
+      const totalPages = srcPdf.numPages;
+
+      const scale = 150 / 72;
+
+      for (let i = 1; i <= totalPages; i++) {
+        showProgress('壓縮中「' + file.name + '」(' + i + '/' + totalPages + ' 頁)...', Math.round((i / totalPages) * 90));
+        const page = await srcPdf.getPage(i);
+        const viewport = page.getViewport({ scale });
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        const ctx = canvas.getContext('2d');
+
+        await page.render({ canvasContext: ctx, viewport }).promise;
+
+        if (mode === 'bw') {
+          const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const data = imgData.data;
+          for (let p = 0; p < data.length; p += 4) {
+            const gray = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+            const val = gray > 195 ? 255 : (gray < 100 ? 0 : gray);
+            data[p] = data[p + 1] = data[p + 2] = val;
+          }
+          ctx.putImageData(imgData, 0, 0);
+        }
+
+        const jpegQuality = mode === 'bw' ? 0.65 : 0.72;
+        const jpegDataUrl = canvas.toDataURL('image/jpeg', jpegQuality);
+        const jpegBytes = await fetch(jpegDataUrl).then(r => r.arrayBuffer());
+        const embeddedImg = await newPdfDoc.embedJpg(jpegBytes);
+
+        const origViewport = page.getViewport({ scale: 1 });
+        const outPage = newPdfDoc.addPage([origViewport.width, origViewport.height]);
+        outPage.drawImage(embeddedImg, {
+          x: 0,
+          y: 0,
+          width: origViewport.width,
+          height: origViewport.height,
+        });
+      }
+
+      showProgress('正在封裝壓縮後的 PDF...', 95);
+      const pdfBytes = await newPdfDoc.save();
+      return new Blob([pdfBytes], { type: 'application/pdf' });
+    }
+
+    async function uploadSinglePdfToSupabase(fileName, blob, sizeBytes) {
+      showProgress('讀取頁數並上傳「' + fileName + '」...', 98);
+      const arrayBuffer = await blob.arrayBuffer();
+      const pdfDoc = await PDFLib.PDFDocument.load(arrayBuffer, { ignoreEncryption: true });
+      const originalPages = pdfDoc.getPageCount();
+      const a3Sheets = Math.ceil(originalPages / 4);
+      const priceRmb = Math.round(a3Sheets * PRICE_PER_A3_SHEET * 100) / 100;
+      const sizeMb = Math.round((sizeBytes / 1024 / 1024) * 100) / 100;
+
+      const storagePath = currentUser.id + '/' + Date.now() + '_' + crypto.randomUUID() + '.pdf';
+
+      const { error: uploadError } = await supabaseClient.storage
+        .from('pdfs')
+        .upload(storagePath, blob, { contentType: 'application/pdf', upsert: false });
+
+      if (uploadError) {
+        alert('上傳「' + fileName + '」失敗：' + uploadError.message);
+        return;
+      }
+
+      const { error: dbError } = await supabaseClient.from('print_queue').insert({
+        user_id: currentUser.id,
+        file_name: fileName,
+        storage_path: storagePath,
+        original_pages: originalPages,
+        a3_sheets: a3Sheets,
+        price_rmb: priceRmb,
+        file_size_mb: sizeMb,
+        copies: 1
+      });
+
+      if (dbError) {
+        alert('寫入紀錄失敗：' + dbError.message);
+      }
+    }
+
+    async function convertToA3BookletBytes(rawArrayBuffer) {
+      const srcDoc = await PDFLib.PDFDocument.load(rawArrayBuffer, { ignoreEncryption: true });
+      const outDoc = await PDFLib.PDFDocument.create();
+
+      const origCount = srcDoc.getPageCount();
+      const totalSheets = Math.ceil(origCount / 4);
+      const paddedTotal = totalSheets * 4;
+
+      const A3_W = 1190.55;
+      const A3_H = 841.89;
+      const HALF_W = A3_W / 2;
+      const HALF_H = A3_H;
+
+      const srcPages = srcDoc.getPages();
+      const embeddedPages = await outDoc.embedPages(srcPages);
+
+      function placePageOnSlot(targetPage, pageIdx, slot, isBackSide) {
+        if (pageIdx < 0 || pageIdx >= origCount) return;
+
+        const emb = embeddedPages[pageIdx];
+        const srcPage = srcPages[pageIdx];
+        const existingRot = ((srcPage.getRotation().angle % 360) + 360) % 360;
+
+        const visualW = (existingRot === 90 || existingRot === 270) ? emb.height : emb.width;
+        const visualH = (existingRot === 90 || existingRot === 270) ? emb.width : emb.height;
+        const isLandscape = visualW > visualH;
+
+        const baseCcwRot = (360 - existingRot) % 360;
+        const extraRot = isLandscape ? 90 : 0;
+        const backRot = isBackSide ? 180 : 0;
+        const totalRot = (baseCcwRot + extraRot + backRot) % 360;
+
+        const rotW = (totalRot === 90 || totalRot === 270) ? emb.height : emb.width;
+        const rotH = (totalRot === 90 || totalRot === 270) ? emb.width : emb.height;
+
+        const scale = Math.min(HALF_W / rotW, HALF_H / rotH);
+        const drawW = emb.width * scale;
+        const drawH = emb.height * scale;
+
+        const slotCenterX = (slot === 'left') ? (HALF_W / 2) : (HALF_W + HALF_W / 2);
+        const slotCenterY = HALF_H / 2;
+
+        let drawX = slotCenterX;
+        let drawY = slotCenterY;
+
+        if (totalRot === 0) {
+          drawX = slotCenterX - drawW / 2;
+          drawY = slotCenterY - drawH / 2;
+        } else if (totalRot === 90) {
+          drawX = slotCenterX + drawH / 2;
+          drawY = slotCenterY - drawW / 2;
+        } else if (totalRot === 180) {
+          drawX = slotCenterX + drawW / 2;
+          drawY = slotCenterY + drawH / 2;
+        } else if (totalRot === 270) {
+          drawX = slotCenterX - drawH / 2;
+          drawY = slotCenterY + drawW / 2;
+        }
+
+        targetPage.drawPage(emb, {
+          x: drawX,
+          y: drawY,
+          width: drawW,
+          height: drawH,
+          rotate: PDFLib.degrees(totalRot),
+        });
+      }
+
+      for (let i = 0; i < totalSheets; i++) {
+        const frontPage = outDoc.addPage([A3_W, A3_H]);
+        const frontLeftIdx = paddedTotal - 1 - 2 * i;
+        const frontRightIdx = 2 * i;
+        placePageOnSlot(frontPage, frontLeftIdx, 'left', false);
+        placePageOnSlot(frontPage, frontRightIdx, 'right', false);
+
+        const backPage = outDoc.addPage([A3_W, A3_H]);
+        const backLeftIdx = paddedTotal - 2 - 2 * i;
+        const backRightIdx = 2 * i + 1;
+        placePageOnSlot(backPage, backLeftIdx, 'left', true);
+        placePageOnSlot(backPage, backRightIdx, 'right', true);
+      }
+
+      return await outDoc.save();
+    }
+
+    function buildOutputPdfName(item) {
+      const copies = getCopies(item);
+      const base = item.file_name.replace(/\.pdf$/i, '');
+      return copies > 1 ? base + '_' + copies + '份_A3騎馬釘.pdf' : base + '_A3騎馬釘.pdf';
+    }
+
+    async function downloadAndConvertItem(item) {
+      const { data, error } = await supabaseClient.storage.from('pdfs').download(item.storage_path);
+      if (error) throw new Error('下載「' + item.file_name + '」失敗：' + error.message);
+      const arrayBuffer = await data.arrayBuffer();
+      return await convertToA3BookletBytes(arrayBuffer);
+    }
+
+    async function handlePreview(id) {
+      const item = queueItems.find(x => x.id === id);
+      if (!item) return;
+
+      showOverlay('正在生成「' + item.file_name + '」的 A3 騎馬釘預覽...');
+      try {
+        const a3Bytes = await downloadAndConvertItem(item);
+        const blob = new Blob([a3Bytes], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+        window.open(url, '_blank');
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        hideOverlay();
+      }
+    }
+
+    document.getElementById('export-individual-btn').addEventListener('click', async () => {
+      const targets = queueItems.filter(item => selectedIds.has(item.id));
+      if (targets.length === 0) return;
+
+      showOverlay('正在轉換並下載 ' + targets.length + ' 筆 A3 PDF...');
+      try {
+        for (let i = 0; i < targets.length; i++) {
+          const item = targets[i];
+          showOverlay('處理中 (' + (i + 1) + '/' + targets.length + ')：' + item.file_name + '（' + getCopies(item) + ' 份）');
+          const a3Bytes = await downloadAndConvertItem(item);
+          const blob = new Blob([a3Bytes], { type: 'application/pdf' });
+          triggerBrowserDownload(blob, buildOutputPdfName(item));
+          await new Promise(r => setTimeout(r, 300));
+        }
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        hideOverlay();
+      }
+    });
+
+    document.getElementById('export-zip-btn').addEventListener('click', async () => {
+      const targets = queueItems.filter(item => selectedIds.has(item.id));
+      if (targets.length === 0) return;
+
+      showOverlay('正在轉換並打包 ZIP (' + targets.length + ' 筆)...');
+      try {
+        const zip = new JSZip();
+        for (let i = 0; i < targets.length; i++) {
+          const item = targets[i];
+          showOverlay('轉換中 (' + (i + 1) + '/' + targets.length + ')：' + item.file_name + '（' + getCopies(item) + ' 份）');
+          const a3Bytes = await downloadAndConvertItem(item);
+          zip.file(buildOutputPdfName(item), a3Bytes);
+        }
+
+        showOverlay('正在壓縮 ZIP 檔案...');
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+        const dateStr = new Date().toISOString().slice(0, 10);
+        triggerBrowserDownload(zipBlob, '淘寶A3騎馬釘_' + dateStr + '.zip');
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        hideOverlay();
+      }
+    });
+
+    document.getElementById('delete-selected-btn').addEventListener('click', async () => {
+      const targets = queueItems.filter(item => selectedIds.has(item.id));
+      if (targets.length === 0) return;
+
+      const confirmed = confirm('確定要從雲端永久刪除這 ' + targets.length + ' 筆文件嗎？（請確認你已成功下載並傳送給淘寶客服）');
+      if (!confirmed) return;
+
+      showOverlay('正在從 Supabase 刪除檔案與紀錄...');
+      try {
+        const paths = targets.map(t => t.storage_path);
+        const ids = targets.map(t => t.id);
+
+        const { error: storageErr } = await supabaseClient.storage.from('pdfs').remove(paths);
+        if (storageErr) throw new Error('Storage 刪除失敗：' + storageErr.message);
+
+        const { error: dbErr } = await supabaseClient.from('print_queue').delete().in('id', ids);
+        if (dbErr) throw new Error('資料庫刪除失敗：' + dbErr.message);
+
+        selectedIds.clear();
+        await fetchQueue();
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        hideOverlay();
+      }
+    });
+
+    function triggerBrowserDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    }
+
+    function showProgress(text, percent) {
+      const box = document.getElementById('upload-progress-box');
+      box.classList.remove('hidden');
+      document.getElementById('upload-status-text').textContent = text;
+      document.getElementById('upload-percent-text').textContent = percent + '%';
+      document.getElementById('upload-progress-bar').style.width = percent + '%';
+    }
+
+    function hideProgress() {
+      document.getElementById('upload-progress-box').classList.add('hidden');
+    }
+
+    function showOverlay(text) {
+      const el = document.getElementById('processing-overlay');
+      document.getElementById('processing-text').textContent = text;
+      el.classList.remove('hidden');
+      el.classList.add('flex');
+    }
+
+    function hideOverlay() {
+      const el = document.getElementById('processing-overlay');
+      el.classList.add('hidden');
+      el.classList.remove('flex');
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, function(m) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m];
+      });
+    }
+
+    initAuth();
+  </script>
+</body>
+</html>
